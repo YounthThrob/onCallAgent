@@ -237,3 +237,38 @@ class AuditLog(Base):
     request_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     details: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ServiceMapping(Base):
+    """轻量服务目录映射（Service Registry Lite）：精准映射服务与 Prometheus/CLS 数据源"""
+
+    __tablename__ = "service_mappings"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "service_name",
+            "environment",
+            name="uq_service_mappings_tenant_svc_env",
+        ),
+        Index("ix_service_mappings_tenant_enabled", "tenant_id", "enabled"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    service_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    environment: Mapped[str] = mapped_column(String(64), nullable=False, default="production")
+    prometheus_label_selectors: Mapped[dict[str, str]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    cls_region: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    cls_logset_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    cls_topic_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    cls_query_template: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    contact_group_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
