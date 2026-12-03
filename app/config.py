@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     notification_retry_base_delay: float = 1.0
     feishu_request_timeout: float = 10.0
 
+    # v2 统一认证配置（生产环境必须通过环境变量覆写强随机密钥）
+    auth_jwt_secret: str = "dev-only-change-me-in-production"
+    auth_jwt_expire_seconds: int = 3600
+
     @property
     def mcp_servers(self) -> Dict[str, Dict[str, Any]]:
         """获取完整的 MCP 服务器配置"""
