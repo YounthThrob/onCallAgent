@@ -272,3 +272,83 @@ class ServiceMapping(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
+
+
+ACTIVE_DIAGNOSIS_STATUSES = (
+    "PENDING",
+    "COLLECTING_CONTEXT",
+    "PLANNING",
+    "EXECUTING",
+    "VALIDATING",
+    "GENERATING_REPORT",
+)
+
+
+class DiagnosisRun(Base):
+    """自动化诊断运行实例（持久化状态机）"""
+
+    __tablename__ = "diagnosis_runs"
+    __table_args__ = (
+        Index("ix_diagnosis_runs_tenant_status", "tenant_id", "status"),
+        Index("ix_diagnosis_runs_tenant_incident", "tenant_id", "incident_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    incident_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False
+    )
+    service_name: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    workflow_version: Mapped[str] = mapped_column(String(32), nullable=False, default="v2.0")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING")
+    degraded_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    trace_id: Mapped[str] = mapped_column(String(64), nullable=False, default=_new_uuid)
+    total_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tool_call_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    agent_step_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class DiagnosisStep(Base):
+    """诊断状态机阶段/步骤执行事件记录"""
+
+    __tablename__ = "diagnosis_steps"
+    __table_args__ = (Index("ix_diagnosis_steps_run_seq", "run_id", "seq"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("diagnosis_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    stage: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="COMPLETED")
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class Evidence(Base):
+    """结构化真实证据对象（所有工具/数据源采集均落库并分配唯一 Evidence ID）"""
+
+    __tablename__ = "evidence"
+    __table_args__ = (Index("ix_evidence_tenant_run", "tenant_id", "run_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("diagnosis_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    source_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_name: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    query_parameters: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    time_range: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    collection_status: Mapped[str] = mapped_column(String(32), nullable=False, default="SUCCESS")
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    raw_result_reference: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
