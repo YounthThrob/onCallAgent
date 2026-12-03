@@ -352,3 +352,23 @@ class Evidence(Base):
     collection_status: Mapped[str] = mapped_column(String(32), nullable=False, default="SUCCESS")
     summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
     raw_result_reference: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class ToolInvocation(Base):
+    """Tool Gateway 全量工具调用审计记录（含允许与拒绝拦截）"""
+
+    __tablename__ = "tool_invocations"
+    __table_args__ = (Index("ix_tool_invocations_tenant_run", "tenant_id", "run_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("diagnosis_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    tool_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    arguments_masked: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)  # ALLOWED | DENIED
+    status: Mapped[str] = mapped_column(String(32), nullable=False)  # SUCCESS | FAILED | DENIED
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

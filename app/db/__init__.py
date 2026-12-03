@@ -13,6 +13,7 @@ from app.db.models import (
     ServiceMapping,
     Tenant,
     TenantIntegration,
+    ToolInvocation,
 )
 from app.db.session import get_db_session, get_engine, get_session_factory
 
@@ -29,6 +30,7 @@ __all__ = [
     "DiagnosisRun",
     "DiagnosisStep",
     "Evidence",
+    "ToolInvocation",
     "get_engine",
     "get_session_factory",
     "get_db_session",
