@@ -372,3 +372,25 @@ class ToolInvocation(Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class DiagnosisReport(Base):
+    """经 EvidenceValidator 校验的持久化结构化诊断报告"""
+
+    __tablename__ = "diagnosis_reports"
+    __table_args__ = (Index("ix_diagnosis_reports_tenant_run", "tenant_id", "run_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("diagnosis_runs.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    incident_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False
+    )
+    structured_payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    markdown_content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    cited_evidence_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    validation_passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    validation_warnings: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

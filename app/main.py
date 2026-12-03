@@ -14,6 +14,7 @@ from app.config import config
 from loguru import logger
 from app.api import chat, health, file, aiops
 from app.api.v2 import diagnosis_runs as v2_diagnosis_runs
+from app.api.v2 import evidence as v2_evidence
 from app.api.v2 import incidents as v2_incidents
 from app.api.v2 import integrations as v2_integrations
 from app.api.v2 import service_mappings as v2_service_mappings
@@ -85,6 +86,7 @@ app.include_router(v2_integrations.router, prefix="/api/v2", tags=["v2 告警接
 app.include_router(v2_incidents.router, prefix="/api/v2", tags=["v2 事件管理"])
 app.include_router(v2_service_mappings.router, prefix="/api/v2", tags=["v2 服务目录"])
 app.include_router(v2_diagnosis_runs.router, prefix="/api/v2", tags=["v2 诊断任务"])
+app.include_router(v2_evidence.router, prefix="/api/v2", tags=["v2 证据溯源"])
 
 # 挂载静态文件
 static_dir = "static"

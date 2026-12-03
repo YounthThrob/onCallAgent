@@ -4,6 +4,7 @@ from app.db.base import Base
 from app.db.models import (
     Alert,
     AuditLog,
+    DiagnosisReport,
     DiagnosisRun,
     DiagnosisStep,
     Evidence,
@@ -28,6 +29,7 @@ __all__ = [
     "AuditLog",
     "ServiceMapping",
     "DiagnosisRun",
+    "DiagnosisReport",
     "DiagnosisStep",
     "Evidence",
     "ToolInvocation",
