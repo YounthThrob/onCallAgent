@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     # 应用配置
     app_name: str = "SuperBizAgent"
     app_version: str = "1.0.0"
+    app_env: str = "development"  # development | staging | production
+    allow_mock_connectors: bool = False
     debug: bool = False
     host: str = "0.0.0.0"
     port: int = 9900

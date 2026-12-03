@@ -7,9 +7,14 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.factory import telemetry_adapter_factory
 from app.config import config
+from app.core.auth import Principal, get_current_principal
+from app.core.milvus_client import milvus_manager
+from app.db.models import TenantIntegration
 from app.db.session import get_db_session
 from app.models.alertmanager import AlertmanagerWebhookPayload, WebhookIngestResponse
 from app.services.alert_ingestion_service import (
@@ -79,3 +84,61 @@ async def receive_alertmanager_webhook(
         outbox_events_created=result.outbox_events_created,
         deduplicated=result.deduplicated,
     )
+
+
+@router.get("/integrations/health")
+async def get_tenant_integrations_health(
+    principal: Principal = Depends(get_current_principal),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    """聚合当前租户 Prometheus、CLS、Milvus 与 LLM 配置的真实健康状态。"""
+    stmt = select(TenantIntegration).where(
+        TenantIntegration.tenant_id == principal.tenant_id,
+        TenantIntegration.enabled.is_(True),
+    )
+    integrations = list((await session.execute(stmt)).scalars().all())
+    by_type = {item.integration_type: item for item in integrations}
+
+    # 1. Prometheus 探活
+    if "prometheus" in by_type:
+        prom_adapter = telemetry_adapter_factory.build_prometheus(by_type["prometheus"].extra_config)
+        ok, msg = await prom_adapter.health_check()
+        prom_status = {"status": "healthy" if ok else "unhealthy", "message": msg}
+    else:
+        prom_status = {"status": "unconfigured", "message": "租户未配置独立 Prometheus 数据源"}
+
+    # 2. 腾讯云 CLS 凭证就绪检查
+    if "tencent_cls" in by_type:
+        cls_adapter = telemetry_adapter_factory.build_tencent_cls(by_type["tencent_cls"].extra_config)
+        has_creds = bool(cls_adapter.credentials.secret_id and cls_adapter.credentials.secret_key)
+        cls_status = {
+            "status": "configured" if has_creds else "unhealthy",
+            "region": cls_adapter.credentials.region,
+            "message": "CLS 只读凭证已配置" if has_creds else "缺少 CLS SecretId/SecretKey",
+        }
+    else:
+        cls_status = {"status": "unconfigured", "message": "租户未配置腾讯云 CLS 数据源"}
+
+    # 3. Milvus 探活
+    milvus_ok = milvus_manager.health_check()
+    milvus_status = {
+        "status": "healthy" if milvus_ok else "unhealthy",
+        "message": "Milvus 连接正常" if milvus_ok else "Milvus 不可用",
+    }
+
+    # 4. LLM Key 配置状态
+    llm_ok = bool(config.dashscope_api_key and config.dashscope_api_key != "your-api-key-here")
+    llm_status = {
+        "status": "configured" if llm_ok else "unconfigured",
+        "message": "LLM API Key 已配置" if llm_ok else "未配置 DASHSCOPE_API_KEY",
+    }
+
+    return {
+        "tenant_id": principal.tenant_id,
+        "integrations": {
+            "prometheus": prom_status,
+            "tencent_cls": cls_status,
+            "milvus": milvus_status,
+            "llm": llm_status,
+        },
+    }

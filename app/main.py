@@ -26,6 +26,8 @@ async def lifespan(app: FastAPI):
     # 启动时执行
     logger.info("=" * 60)
     logger.info(f"🚀 {config.app_name} v{config.app_version} 启动中...")
+    from app.adapters.factory import assert_no_mock_connectors_in_production
+    assert_no_mock_connectors_in_production()
     logger.info(f"📝 环境: {'开发' if config.debug else '生产'}")
     logger.info(f"🌐 监听地址: http://{config.host}:{config.port}")
     logger.info(f"📚 API 文档: http://{config.host}:{config.port}/docs")
