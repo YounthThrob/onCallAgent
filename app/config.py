@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     prometheus_base_url: str = "http://127.0.0.1:9090"
     prometheus_request_timeout: float = 10.0
 
+    # PostgreSQL 业务主库配置（v2.0 事实源）
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/oncall"
+    database_echo: bool = False
+    webhook_max_payload_bytes: int = 1024 * 1024  # 1MB
+
     @property
     def mcp_servers(self) -> Dict[str, Dict[str, Any]]:
         """获取完整的 MCP 服务器配置"""

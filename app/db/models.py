@@ -1,0 +1,180 @@
+"""核心业务 ORM 模型（M1：多租户、告警、Incident 与 Outbox）
+
+所有租户级实体强制携带 tenant_id，并通过数据库唯一约束保障幂等。
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _new_uuid() -> str:
+    return str(uuid.uuid4())
+
+
+class Tenant(Base):
+    """租户实体"""
+
+    __tablename__ = "tenants"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    slug: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class TenantIntegration(Base):
+    """租户外部接入配置（Alertmanager Webhook integration_key 及鉴权凭证）"""
+
+    __tablename__ = "tenant_integrations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    integration_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="alertmanager"
+    )
+    integration_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    # 鉴权 Token 或 HMAC 签名密钥（生产环境应结合 Secret Manager 或密文存储）
+    webhook_secret: Mapped[str] = mapped_column(String(256), nullable=False)
+    auth_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="bearer"
+    )  # bearer | hmac-sha256
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    extra_config: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class Incident(Base):
+    """事件聚合实体（按 tenant_id + alertmanager_group_key 聚合）"""
+
+    __tablename__ = "incidents"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "alertmanager_group_key",
+            name="uq_incidents_tenant_group_key",
+        ),
+        Index("ix_incidents_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    alertmanager_group_key: Mapped[str] = mapped_column(String(256), nullable=False)
+    # OPEN -> INVESTIGATING -> RESOLVED -> CLOSED
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="OPEN")
+    alertname: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    service: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    environment: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    severity: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    target_identifiable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    group_labels: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    common_labels: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    firing_alert_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    resolved_alert_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    first_fired_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    last_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    alerts: Mapped[list["Alert"]] = relationship(
+        "Alert", back_populates="incident", cascade="all, delete-orphan"
+    )
+
+
+class Alert(Base):
+    """单条告警实体（按 tenant_id + fingerprint 唯一去重）"""
+
+    __tablename__ = "alerts"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "fingerprint", name="uq_alerts_tenant_fingerprint"),
+        Index("ix_alerts_tenant_incident", "tenant_id", "incident_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    incident_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False
+    )
+    fingerprint: Mapped[str] = mapped_column(String(128), nullable=False)
+    alertname: Mapped[str] = mapped_column(String(256), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="firing")  # firing | resolved
+    service: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    environment: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    severity: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    instance: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    pod: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    labels: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    annotations: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    starts_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    generator_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    last_event_key: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    incident: Mapped["Incident"] = relationship("Incident", back_populates="alerts")
+
+
+class OutboxEvent(Base):
+    """事务性发件箱事件（与告警/Incident 在同一事务落库，保障零丢失）"""
+
+    __tablename__ = "outbox_events"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_outbox_tenant_idempotency"),
+        Index("ix_outbox_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    aggregate_type: Mapped[str] = mapped_column(String(64), nullable=False, default="incident")
+    aggregate_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PENDING"
+    )  # PENDING | PUBLISHED | FAILED
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

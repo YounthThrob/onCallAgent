@@ -13,6 +13,7 @@ import os
 from app.config import config
 from loguru import logger
 from app.api import chat, health, file, aiops
+from app.api.v2 import integrations as v2_integrations
 from app.core.milvus_client import milvus_manager
 
 
@@ -71,6 +72,7 @@ app.include_router(health.router, tags=["健康检查"])
 app.include_router(chat.router, prefix="/api", tags=["对话"])
 app.include_router(file.router, prefix="/api", tags=["文件管理"])
 app.include_router(aiops.router, prefix="/api", tags=["AIOps智能运维"])
+app.include_router(v2_integrations.router, prefix="/api/v2", tags=["v2 告警接入"])
 
 # 挂载静态文件
 static_dir = "static"
