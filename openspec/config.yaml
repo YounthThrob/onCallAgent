@@ -1,0 +1,23 @@
+schema: spec-driven
+
+context: |
+  Project: SuperBizAgent / OnCall v2.0（多租户智能运维诊断平台）
+  Tech Stack: Python 3.11+, FastAPI, LangGraph, PostgreSQL, RabbitMQ, Milvus, Prometheus, Tencent Cloud CLS/SMS/VMS
+  PRD Baseline: docs/PRD-v2.0.md (v2.0)
+  Language: zh-CN
+  All artifacts must be written in zh-CN.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+rules:
+  proposal:
+    - 每个 change 必须在 ## Why 开头明确写出单一业务价值声明，且严格符合格式："<角色>可以<完成某个目标>，从而<获得某种结果>"
+    - 保持 change 粒度足够小：单个 change 只对应 1 个内聚的能力（Capability），避免跨多个子系统打包
+    - 明确列出与 PRD-v2.0.md 对应的里程碑（M0/M1/M2/M3/M4）及非目标边界
+  specs:
+    - 每条 Requirement 必须包含 SHALL 或 MUST 关键字
+    - 每条 Requirement 至少包含 1 个可测试的 WHEN/THEN Scenario（优先覆盖正常路径与关键异常/安全路径）
+  design:
+    - 必须给出清晰的技术决策、权衡与风险，引用现有代码路径或目标模块边界
+  tasks:
+    - 按实现步骤拆分可勾选的小粒度任务（每项可在 0.5-2 小时内完成并独立验证）
+    - 最后必须包含对应的自动化测试或验证任务

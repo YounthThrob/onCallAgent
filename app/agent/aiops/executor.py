@@ -1,107 +1,154 @@
 """
 Executor 节点：执行单个步骤
-基于 LangGraph 官方教程实现
+支持前序上下文继承、有界多轮工具调用循环与 MCP 安全降级。
 """
 
-from typing import Dict, Any
+from typing import Dict, Any, List, Tuple
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_qwq import ChatQwen
 from langgraph.prebuilt import ToolNode
 from loguru import logger
 
 from app.config import config
+from app.core.llm_factory import llm_factory
 from app.tools import DEFAULT_LOCAL_AGENT_TOOLS
-from app.agent.mcp_client import get_mcp_client_with_retry
+from app.agent.mcp_client import get_cached_mcp_tools_safe
 from .state import PlanExecuteState
+
+
+def format_past_steps_context(
+    past_steps: List[Tuple[str, str]],
+    max_chars_per_step: int = 1500,
+) -> str:
+    """将前序步骤格式化为可供当前步骤继承的上下文摘要。"""
+    if not past_steps:
+        return "（尚无已执行步骤）"
+
+    parts: List[str] = []
+    for idx, (step_name, step_result) in enumerate(past_steps, 1):
+        text = str(step_result or "")
+        if len(text) > max_chars_per_step:
+            head = text[: int(max_chars_per_step * 0.7)]
+            tail = text[-int(max_chars_per_step * 0.25) :]
+            text = (
+                f"{head}\n...[中间已省略 {len(text) - len(head) - len(tail)} 字符]...\n{tail}"
+            )
+        parts.append(f"### 已完成步骤 {idx}: {step_name}\n{text}")
+    return "\n\n".join(parts)
 
 
 async def executor(state: PlanExecuteState) -> Dict[str, Any]:
     """
     执行节点：执行计划中的下一个步骤
-    
-    使用 LangGraph 的 ToolNode 自动处理工具调用
+
+    核心能力：
+    1. 继承原始任务目标与前序 past_steps 执行结论，消除步骤间上下文断裂
+    2. 支持有界多轮工具调用循环（受 config.aiops_max_tool_rounds 限制），防止单轮截断返回空串
+    3. 统一通过 LLMFactory 获取模型与安全降级加载 MCP 工具
     """
     logger.info("=== Executor：执行步骤 ===")
 
     plan = state.get("plan", [])
-
-    # 如果计划为空，不执行
     if not plan:
         logger.info("计划为空，跳过执行")
         return {}
 
-    # 取出第一个步骤
     task = plan[0]
-    logger.info(f"当前任务: {task}")
+    original_input = state.get("input", "")
+    past_steps = state.get("past_steps", [])
+    max_rounds = max(1, int(config.aiops_max_tool_rounds))
+
+    logger.info(f"当前任务: {task} (已继承 {len(past_steps)} 条前序步骤)")
 
     try:
-        # 获取本地工具
         local_tools = list(DEFAULT_LOCAL_AGENT_TOOLS)
+        mcp_tools, mcp_err = await get_cached_mcp_tools_safe()
+        if mcp_err:
+            logger.warning(f"Executor MCP 工具降级，仅使用本地工具: {mcp_err}")
 
-        # 获取 MCP 工具
-        mcp_client = await get_mcp_client_with_retry()
-        mcp_tools = await mcp_client.get_tools()
+        all_tools = local_tools + mcp_tools
         logger.info(f"可用工具数量: 本地 {len(local_tools)} + MCP {len(mcp_tools)}")
 
-        # 合并所有工具
-        all_tools = local_tools + mcp_tools
-
-        # 创建 LLM（绑定工具）
-        llm = ChatQwen(
-            model=config.rag_model,
-            api_key=config.dashscope_api_key,
-            temperature=0
-        )
+        llm = llm_factory.get_model(role="executor")
         llm_with_tools = llm.bind_tools(all_tools)
-
-        # 创建工具节点（自动执行工具调用）
         tool_node = ToolNode(all_tools)
 
-        # 构建消息（只包含当前步骤，避免原始任务干扰）
-        messages = [
-            SystemMessage(content="""你是一个能力强大的助手，负责执行具体的任务步骤。
+        # 构造包含原始目标摘要与前序步骤结果的上下文
+        objective_preview = (
+            original_input[:400] + "..." if len(original_input) > 400 else original_input
+        )
+        history_context = format_past_steps_context(past_steps)
 
-你可以使用各种工具来完成任务。对于每个步骤：
-1. 理解步骤的目标
-2. 选择合适的工具，如果已经指定了工具，则使用指定的工具
-3. 调用工具获取信息
-4. 返回执行结果
+        messages: List[Any] = [
+            SystemMessage(
+                content="""你是一个严谨的运维诊断执行助手，负责执行具体的排查步骤。
 
-注意：
-- 如果工具调用失败，请说明失败原因
-- 不要编造数据，只返回实际获取的信息
-- 执行结果要清晰、准确
-- 专注于当前步骤，不要考虑其他任务"""),
-            HumanMessage(content=f"请执行以下任务: {task}")
+工作要求：
+1. 充分参考【前序已完成步骤】中已经查出的服务名、告警名、时间范围、Topic ID 等真实实体，不要重复盲查或编造参数。
+2. 按需连续调用合适工具完成当前步骤（支持多轮工具链调用）。
+3. 如果工具调用失败或缺失数据，如实说明失败原因，严禁编造数据。
+4. 聚焦当前步骤，返回清晰、结构化且包含关键证据的结论。"""
+            ),
+            HumanMessage(
+                content=(
+                    f"【总体目标摘要】\n{objective_preview}\n\n"
+                    f"【前序已完成步骤】\n{history_context}\n\n"
+                    f"【当前待执行步骤】\n{task}"
+                )
+            ),
         ]
 
-        # 第一步：LLM 决定是否调用工具
-        llm_response = await llm_with_tools.ainvoke(messages)
-        logger.info(f"LLM 响应类型: {type(llm_response)}")
+        result = ""
+        reached_round_limit = False
 
-        # 第二步：如果有工具调用，执行工具
-        if hasattr(llm_response, "tool_calls") and llm_response.tool_calls:
-            logger.info(f"检测到 {len(llm_response.tool_calls)} 个工具调用")
-            
-            # 使用 ToolNode 自动执行工具
+        # 有界多轮工具调用循环
+        for round_idx in range(max_rounds):
+            llm_response = await llm_with_tools.ainvoke(messages)
+            tool_calls = getattr(llm_response, "tool_calls", None) or []
+
+            if not tool_calls:
+                result = (
+                    llm_response.content
+                    if hasattr(llm_response, "content") and llm_response.content
+                    else str(llm_response)
+                )
+                break
+
+            logger.info(
+                f"Executor 第 {round_idx + 1}/{max_rounds} 轮检测到 {len(tool_calls)} 个工具调用"
+            )
             messages.append(llm_response)
-            tool_messages = await tool_node.ainvoke({"messages": messages})
-            
-            # 第三步：将工具结果返回给 LLM 生成最终答案
-            messages.extend(tool_messages["messages"])
-            final_response = await llm_with_tools.ainvoke(messages)
-            result = final_response.content if hasattr(final_response, 'content') else str(final_response)
+            tool_output = await tool_node.ainvoke({"messages": messages})
+            new_tool_messages = tool_output.get("messages", [])
+            messages.extend(new_tool_messages)
         else:
-            # 没有工具调用，直接使用 LLM 的输出
-            logger.info("LLM 未调用工具，直接返回结果")
-            result = llm_response.content if hasattr(llm_response, 'content') else str(llm_response)
+            reached_round_limit = True
+
+        # 若达到工具轮次上限仍未产生文本总结，调用不绑定工具的模型做最终归纳
+        if reached_round_limit or not str(result).strip():
+            logger.warning(
+                f"Executor 已达到单步最大工具轮次 ({max_rounds})，基于已收集工具结果生成降级总结"
+            )
+            messages.append(
+                HumanMessage(
+                    content=(
+                        f"已达到单步最大工具调用轮次上限（{max_rounds} 轮）。"
+                        "请停止继续调用工具，直接基于上述已获取的真实工具结果总结本步骤结论，"
+                        "并明确指出尚未完成验证的部分。"
+                    )
+                )
+            )
+            summary_response = await llm.ainvoke(messages)
+            summary_text = (
+                summary_response.content
+                if hasattr(summary_response, "content")
+                else str(summary_response)
+            )
+            result = f"{summary_text}\n\n[注：本步骤已达单步工具调用上限（{max_rounds} 轮），已自动收敛总结]"
 
         logger.info(f"步骤执行完成，结果长度: {len(result)}")
-
-        # 返回更新：移除已执行的步骤，添加执行历史
         return {
-            "plan": plan[1:],  # 移除第一个步骤
-            "past_steps": [(task, result)],  # 使用 operator.add 追加
+            "plan": plan[1:],
+            "past_steps": [(task, result)],
         }
 
     except Exception as e:

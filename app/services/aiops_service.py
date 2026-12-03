@@ -59,17 +59,18 @@ class AIOpsService:
                 logger.info(f"继续执行，剩余 {len(plan)} 个步骤")
                 return NODE_EXECUTOR
 
-            # 计划为空但没有响应，返回 replanner 生成响应
-            logger.info("计划执行完毕，生成最终响应")
-            return END
+            # 计划为空且尚未生成响应，必须路由回 replanner 生成最终/兜底报告
+            logger.info("计划为空且尚无最终响应，路由回 Replanner 生成最终响应")
+            return NODE_REPLANNER
 
         workflow.add_conditional_edges(
             NODE_REPLANNER,
             should_continue,
             {
                 NODE_EXECUTOR: NODE_EXECUTOR,
-                END: END
-            }
+                NODE_REPLANNER: NODE_REPLANNER,
+                END: END,
+            },
         )
 
         # 编译工作流

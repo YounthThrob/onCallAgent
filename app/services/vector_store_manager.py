@@ -16,20 +16,19 @@ COLLECTION_NAME = "biz"
 
 
 class VectorStoreManager:
-    """向量存储管理器"""
+    """向量存储管理器（懒加载初始化，避免模块导入期强依赖 Milvus）"""
 
     def __init__(self):
-        """初始化向量存储管理器"""
+        """初始化向量存储管理器（不立即建立网络连接）"""
         self.vector_store = None
         self.collection_name = COLLECTION_NAME
-        self._initialize_vector_store()
 
-    def _initialize_vector_store(self):
-        """初始化 Milvus VectorStore"""
+    def _ensure_initialized(self) -> Milvus:
+        """按需懒加载初始化 Milvus VectorStore"""
+        if self.vector_store is not None:
+            return self.vector_store
+
         try:
-            # 必须在 PyMilvus / langchain_milvus 访问 Collection 之前建立连接，
-            # 否则会出现 ConnectionNotExistException: should create connection first.
-            # （模块导入时就会执行此处，早于 FastAPI lifespan 中的 milvus_manager.connect）
             _ = milvus_manager.connect()
 
             connection_args = {
@@ -37,24 +36,23 @@ class VectorStoreManager:
                 "port": config.milvus_port,
             }
 
-            # 创建 LangChain Milvus VectorStore
-            # 使用 biz collection，字段映射：text_field -> content, vector_field -> vector
             self.vector_store = Milvus(
                 embedding_function=vector_embedding_service,
                 collection_name=self.collection_name,
                 connection_args=connection_args,
-                auto_id=False,  # 使用自定义 id
+                auto_id=False,
                 drop_old=False,
-                text_field="content",  # 文本内容存储到 content 字段
-                vector_field="vector",  # 向量存储到 vector 字段
-                primary_field="id",  # 主键字段
-                metadata_field="metadata",  # 元数据字段
+                text_field="content",
+                vector_field="vector",
+                primary_field="id",
+                metadata_field="metadata",
             )
 
             logger.info(
                 f"VectorStore 初始化成功: {config.milvus_host}:{config.milvus_port}, "
                 f"collection: {self.collection_name}"
             )
+            return self.vector_store
 
         except Exception as e:
             logger.error(f"VectorStore 初始化失败: {e}")
@@ -75,12 +73,14 @@ class VectorStoreManager:
             import uuid
             start_time = time.time()
 
+            vector_store = self._ensure_initialized()
+
             # 为每个文档生成唯一 id（因为 auto_id=False）
             ids = [str(uuid.uuid4()) for _ in documents]
 
             # LangChain Milvus 的 add_documents 会自动调用 embedding_function
             # 并进行批量处理，性能更好
-            result_ids = self.vector_store.add_documents(documents, ids=ids)
+            result_ids = vector_store.add_documents(documents, ids=ids)
 
             elapsed = time.time() - start_time
             logger.info(
@@ -103,6 +103,7 @@ class VectorStoreManager:
             int: 删除的文档数量
         """
         try:
+            self._ensure_initialized()
             # 使用 milvus_manager 获取已连接的 collection
             collection = milvus_manager.get_collection()
             
@@ -122,12 +123,12 @@ class VectorStoreManager:
 
     def get_vector_store(self) -> Milvus:
         """
-        获取 VectorStore 实例
+        获取 VectorStore 实例（首次调用时懒加载）
 
         Returns:
             Milvus: VectorStore 实例
         """
-        return self.vector_store
+        return self._ensure_initialized()
 
     def similarity_search(self, query: str, k: int = 3) -> List[Document]:
         """
@@ -141,7 +142,8 @@ class VectorStoreManager:
             List[Document]: 相关文档列表
         """
         try:
-            docs = self.vector_store.similarity_search(query, k=k)
+            vector_store = self._ensure_initialized()
+            docs = vector_store.similarity_search(query, k=k)
             logger.debug(f"相似度搜索完成: query='{query}', 结果数={len(docs)}")
             return docs
         except Exception as e:

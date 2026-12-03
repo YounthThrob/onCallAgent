@@ -111,14 +111,13 @@ class MilvusClientManager:
                 if vector_field and hasattr(vector_field, 'params') and 'dim' in vector_field.params:
                     existing_dim = vector_field.params['dim']
                     if existing_dim != self.VECTOR_DIM:
-                        logger.warning(
-                            f"检测到向量维度不匹配！当前 collection 维度: {existing_dim}, 配置维度: {self.VECTOR_DIM}"
+                        msg = (
+                            f"检测到向量维度不匹配！当前 collection '{self.COLLECTION_NAME}' 维度: "
+                            f"{existing_dim}, 配置维度: {self.VECTOR_DIM}。"
+                            "禁止启动期自动删除生产向量库，请使用显式迁移脚本重建或调整配置。"
                         )
-                        logger.info(f"正在删除旧 collection '{self.COLLECTION_NAME}'...")
-                        _ = utility.drop_collection(self.COLLECTION_NAME)
-                        logger.info(f"正在重新创建 collection '{self.COLLECTION_NAME}'...")
-                        self._create_collection()
-                        logger.info(f"成功重新创建 collection，维度: {self.VECTOR_DIM}")
+                        logger.error(msg)
+                        raise RuntimeError(msg)
                     else:
                         logger.info(f"向量维度匹配: {self.VECTOR_DIM}")
 
@@ -252,9 +251,12 @@ class MilvusClientManager:
             raise RuntimeError("Collection 未初始化，请先调用 connect()")
         return self._collection
 
-    def health_check(self) -> bool:
+    def health_check(self, timeout: float = 2.0) -> bool:
         """
-        健康检查
+        真实网络探活检查（执行带超时的 Milvus RPC 而非检查本地内存连接字典）
+
+        Args:
+            timeout: RPC 超时时间（秒）
 
         Returns:
             bool: True 表示健康，False 表示异常
@@ -263,8 +265,8 @@ class MilvusClientManager:
             if self._client is None:
                 return False
 
-            # 尝试列出 connections
-            _ = connections.list_connections()
+            # 执行真实网络 RPC 探活
+            _ = utility.has_collection(self.COLLECTION_NAME, timeout=timeout)
             return True
 
         except (MilvusException, ConnectionError) as e:

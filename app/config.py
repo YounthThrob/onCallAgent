@@ -3,7 +3,7 @@
 使用 Pydantic Settings 实现类型安全的配置管理
 """
 
-from typing import Dict, Any
+from typing import Dict, Any, List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 9900
 
+    # CORS 安全配置（生产环境严禁通配符 * 与 allow_credentials=True 同时启用）
+    cors_allowed_origins: List[str] = ["http://localhost:9900", "http://127.0.0.1:9900"]
+    cors_allow_credentials: bool = True
+
     # DashScope 配置
     dashscope_api_key: str = ""  # 默认空字符串，实际使用需从环境变量加载
     dashscope_model: str = "qwen-max"
@@ -37,6 +41,15 @@ class Settings(BaseSettings):
     # RAG 配置
     rag_top_k: int = 3
     rag_model: str = "qwen-max"  # 使用快速响应模型，不带扩展思考
+
+    # 按角色模型路由与超时配置（未显式设置时回退到 dashscope_model）
+    planner_model: str = ""
+    executor_model: str = ""
+    reporter_model: str = ""
+    llm_request_timeout: float = 60.0
+    llm_max_retries: int = 2
+    aiops_max_tool_rounds: int = 4
+    mcp_tools_cache_ttl: float = 60.0
 
     # 文档分块配置
     chunk_max_size: int = 800

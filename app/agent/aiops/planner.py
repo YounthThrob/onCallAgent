@@ -1,18 +1,17 @@
 """
 Planner 节点：制定执行计划
-基于 LangGraph 官方教程实现
+基于 LangGraph Plan-Execute-Replan 模式实现
 """
 
 from textwrap import dedent
 from typing import Dict, Any, List
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_qwq import ChatQwen
 from pydantic import BaseModel, Field
 from loguru import logger
 
-from app.config import config
+from app.core.llm_factory import llm_factory
 from app.tools import DEFAULT_LOCAL_AGENT_TOOLS, retrieve_knowledge
-from app.agent.mcp_client import get_mcp_client_with_retry
+from app.agent.mcp_client import get_cached_mcp_tools_safe
 from .state import PlanExecuteState
 from .utils import format_tools_description
 
@@ -60,48 +59,61 @@ planner_prompt = ChatPromptTemplate.from_messages(
 )
 
 
+def should_prefetch_knowledge(input_text: str) -> bool:
+    """判断规划阶段是否应提前检索知识库。
+
+    当输入仅为通用告警巡检模板（尚未识别具体告警名称、服务名或异常特征）时，
+    跳过盲检索以避免引入无关 SOP 噪音；改为在识别具体告警后由执行阶段按需检索。
+    """
+    text = (input_text or "").strip()
+    if not text:
+        return False
+    generic_markers = ("诊断当前系统是否存在告警", "告警分析报告", "活跃告警清单")
+    if any(marker in text for marker in generic_markers):
+        return False
+    return True
+
+
 async def planner(state: PlanExecuteState) -> Dict[str, Any]:
     """
     规划节点：根据用户输入生成执行计划
 
     流程：
-    1. 先查询内部文档，获取相关经验和最佳实践
-    2. 基于经验文档和可用工具制定执行计划
+    1. 若任务包含明确故障实体，先查询内部文档获取相关经验；通用巡检任务跳过盲检索
+    2. 通过统一安全降级加载可用工具列表
+    3. 使用统一 LLM 工厂（planner 角色）生成结构化计划
     """
     logger.info("=== Planner：制定执行计划 ===")
 
     input_text = state.get("input", "")
-    logger.info(f"用户输入: {input_text}")
+    logger.info(f"用户输入长度: {len(input_text)}")
 
     try:
-        # 步骤1: 查询内部文档获取相关经验
-        logger.info("查询内部文档，寻找相关经验...")
+        # 步骤1: 按需查询内部文档获取相关经验
         experience_docs = ""
-        try:
-            # retrieve_knowledge 使用 response_format="content_and_artifact"
-            # ainvoke() 只返回 content（字符串），不是元组
-            context_str = await retrieve_knowledge.ainvoke({"query": input_text})
-            if context_str and context_str.strip():
-                experience_docs = context_str
-                logger.info(f"找到相关经验文档，长度: {len(experience_docs)}")
-            else:
-                logger.info("未找到相关经验文档")
-        except Exception as e:
-            logger.warning(f"查询内部文档失败: {e}")
+        if should_prefetch_knowledge(input_text):
+            logger.info("检测到具体故障描述，查询内部文档寻找相关经验...")
+            try:
+                context_str = await retrieve_knowledge.ainvoke({"query": input_text})
+                if context_str and context_str.strip():
+                    experience_docs = context_str
+                    logger.info(f"找到相关经验文档，长度: {len(experience_docs)}")
+                else:
+                    logger.info("未找到相关经验文档")
+            except Exception as e:
+                logger.warning(f"查询内部文档失败（已降级继续规划）: {e}")
+        else:
+            logger.info("通用告警巡检任务，跳过规划前盲检索 RAG（待识别具体告警后按需检索）")
 
-        # 步骤2: 获取可用工具列表
-        # 获取本地工具
+        # 步骤2: 获取可用工具列表（MCP 统一安全降级与缓存）
         local_tools = list(DEFAULT_LOCAL_AGENT_TOOLS)
+        mcp_tools, mcp_err = await get_cached_mcp_tools_safe()
+        if mcp_err:
+            logger.warning(f"Planner MCP 工具降级，仅使用本地工具: {mcp_err}")
 
-        # 获取 MCP 工具
-        mcp_client = await get_mcp_client_with_retry()
-        mcp_tools = await mcp_client.get_tools()
-
-        # 合并所有工具
         all_tools = local_tools + mcp_tools
         logger.info(f"可用工具数量: 本地 {len(local_tools)} + MCP {len(mcp_tools)}")
 
-        # 格式化工具描述
         tools_description = format_tools_description(all_tools)
 
         # 步骤3: 格式化经验文档上下文
@@ -118,27 +130,19 @@ async def planner(state: PlanExecuteState) -> Dict[str, Any]:
         else:
             experience_context = ""
 
-        # 步骤4: 创建 LLM 并生成计划
-        llm = ChatQwen(
-            model=config.rag_model,
-            api_key=config.dashscope_api_key,
-            temperature=0
-        )
-
+        # 步骤4: 通过统一 LLM 工厂创建 planner 角色模型并生成计划
+        llm = llm_factory.get_model(role="planner")
         planner_chain = planner_prompt | llm.with_structured_output(Plan)
 
-        # 调用 LLM 生成计划
         plan_result = await planner_chain.ainvoke({
             "messages": [("user", input_text)],
             "tools_description": tools_description,
-            "experience_context": experience_context
+            "experience_context": experience_context,
         })
 
-        # 提取步骤列表
         if isinstance(plan_result, Plan):
             plan_steps = plan_result.steps
         else:
-            # 如果返回的是字典，提取 steps 字段
             plan_steps = plan_result.get("steps", [])  # type: ignore
 
         logger.info(f"计划已生成，共 {len(plan_steps)} 个步骤")
@@ -149,11 +153,10 @@ async def planner(state: PlanExecuteState) -> Dict[str, Any]:
 
     except Exception as e:
         logger.error(f"生成计划失败: {e}", exc_info=True)
-        # 返回一个默认计划
         return {
             "plan": [
-                "收集相关信息",
-                "分析数据",
-                "生成报告"
+                "查询当前活跃告警列表并识别异常服务与时间范围",
+                "结合已识别服务分析关键指标、日志或运维知识库",
+                "汇总已确认证据与未验证项生成诊断报告",
             ]
         }

@@ -26,10 +26,13 @@ async def lifespan(app: FastAPI):
     logger.info(f"🌐 监听地址: http://{config.host}:{config.port}")
     logger.info(f"📚 API 文档: http://{config.host}:{config.port}/docs")
     
-    # 连接 Milvus
-    logger.info("🔌 正在连接 Milvus...")
-    milvus_manager.connect()
-    logger.info("✅ Milvus 连接成功")
+    # 容错预热 Milvus（非核心组件故障不得阻断主服务启动）
+    logger.info("🔌 正在尝试预热 Milvus 连接...")
+    try:
+        milvus_manager.connect()
+        logger.info("✅ Milvus 连接成功")
+    except Exception as e:
+        logger.warning(f"⚠️ Milvus 暂不可用，服务将以非向量降级模式启动: {e}")
     
     logger.info("=" * 60)
     
@@ -49,11 +52,16 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# 配置 CORS
+# 配置 CORS（禁止 * 与 allow_credentials=True 同时启用）
+_cors_origins = list(config.cors_allowed_origins)
+_cors_allow_credentials = config.cors_allow_credentials and ("*" not in _cors_origins)
+if "*" in _cors_origins and config.cors_allow_credentials:
+    logger.warning("检测到 CORS 包含通配符 '*'，已自动禁用 allow_credentials 以满足安全基线")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # 生产环境应该限制具体域名
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials=_cors_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )

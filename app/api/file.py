@@ -97,37 +97,6 @@ async def upload_file(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=f"文件上传失败: {e}")
 
 
-@router.post("/index_directory")
-async def index_directory(directory_path: str = None):
-    """
-    索引指定目录下的所有文件
-
-    Args:
-        directory_path: 目录路径（可选，默认使用 uploads 目录）
-
-    Returns:
-        JSONResponse: 索引结果
-    """
-    try:
-        logger.info(f"开始索引目录: {directory_path or 'uploads'}")
-
-        # 执行索引
-        result = vector_index_service.index_directory(directory_path)
-
-        return JSONResponse(
-            status_code=200,
-            content={
-                "code": 200,
-                "message": "success" if result.success else "partial_success",
-                "data": result.to_dict(),
-            },
-        )
-
-    except Exception as e:
-        logger.error(f"索引目录失败: {e}")
-        raise HTTPException(status_code=500, detail=f"索引目录失败: {e}")
-
-
 def _get_file_extension(filename: str) -> str:
     """
     获取文件扩展名

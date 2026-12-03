@@ -4,6 +4,7 @@ MCP 客户端管理
 """
 
 import asyncio
+import time
 from typing import Optional, Dict, Any, List, Union
 
 from langchain_core.tools import BaseTool
@@ -15,6 +16,57 @@ from loguru import logger
 
 # 全局 MCP 客户端（延迟初始化）
 _mcp_client: Optional[MultiServerMCPClient] = None
+# MCP 工具列表缓存（避免每步重复握手）
+_mcp_tools_cache: Optional[list[Union[BaseTool, Any]]] = None
+_mcp_tools_cache_ts: float = 0.0
+_mcp_tools_cache_lock: Optional[asyncio.Lock] = None
+
+
+def _get_cache_lock() -> asyncio.Lock:
+    global _mcp_tools_cache_lock
+    if _mcp_tools_cache_lock is None:
+        _mcp_tools_cache_lock = asyncio.Lock()
+    return _mcp_tools_cache_lock
+
+
+def clear_mcp_tools_cache() -> None:
+    """清除 MCP 工具缓存（用于测试或手动刷新）。"""
+    global _mcp_tools_cache, _mcp_tools_cache_ts
+    _mcp_tools_cache = None
+    _mcp_tools_cache_ts = 0.0
+
+
+async def get_cached_mcp_tools_safe(
+    ttl_seconds: Optional[float] = None,
+    force_refresh: bool = False,
+) -> tuple[list[Union[BaseTool, Any]], str | None]:
+    """带 TTL 缓存与安全降级的 MCP 工具加载器。
+
+    任意 MCP 服务不可达时不抛异常，返回空列表与可读错误说明，
+    以便上层 Agent 使用本地工具继续降级执行。
+    """
+    global _mcp_tools_cache, _mcp_tools_cache_ts
+
+    ttl = ttl_seconds if ttl_seconds is not None else config.mcp_tools_cache_ttl
+    now = time.monotonic()
+
+    if not force_refresh and _mcp_tools_cache is not None and (now - _mcp_tools_cache_ts) < ttl:
+        return list(_mcp_tools_cache), None
+
+    async with _get_cache_lock():
+        now = time.monotonic()
+        if not force_refresh and _mcp_tools_cache is not None and (now - _mcp_tools_cache_ts) < ttl:
+            return list(_mcp_tools_cache), None
+
+        client = await get_mcp_client_with_retry()
+        tools, err = await load_mcp_tools_safe(client)
+        if err:
+            logger.warning(f"MCP 工具加载失败，已安全降级为空列表:\n{err}")
+            return [], err
+
+        _mcp_tools_cache = list(tools)
+        _mcp_tools_cache_ts = time.monotonic()
+        return list(tools), None
 
 
 def format_exception_chain(exc: BaseException) -> str:
