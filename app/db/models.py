@@ -178,3 +178,41 @@ class OutboxEvent(Base):
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Notification(Base):
+    """通知投递记录（按 tenant_id + event_id + channel 唯一幂等）"""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "event_id",
+            "channel",
+            name="uq_notifications_tenant_event_channel",
+        ),
+        Index("ix_notifications_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    incident_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    notification_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="RAW_ALERT"
+    )  # RAW_ALERT | RESOLVED | DIAGNOSIS_REPORT
+    channel: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="feishu"
+    )  # feishu | sms | vms
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PENDING"
+    )  # PENDING | SENT | FAILED | DLQ | SKIPPED_UNAVAILABLE
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    target_summary: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

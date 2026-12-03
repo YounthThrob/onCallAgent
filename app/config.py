@@ -71,6 +71,14 @@ class Settings(BaseSettings):
     database_echo: bool = False
     webhook_max_payload_bytes: int = 1024 * 1024  # 1MB
 
+    # RabbitMQ 与通知链路配置
+    rabbitmq_url: str = "amqp://guest:guest@localhost:5672/"
+    outbox_poll_interval_seconds: float = 0.5
+    outbox_batch_size: int = 50
+    notification_max_retries: int = 3
+    notification_retry_base_delay: float = 1.0
+    feishu_request_timeout: float = 10.0
+
     @property
     def mcp_servers(self) -> Dict[str, Dict[str, Any]]:
         """获取完整的 MCP 服务器配置"""
