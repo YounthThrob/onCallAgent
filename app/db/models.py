@@ -394,3 +394,35 @@ class DiagnosisReport(Base):
     validation_passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     validation_warnings: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class KnowledgeDocument(Base):
+    """租户隔离的知识库文档生命周期与异步索引状态"""
+
+    __tablename__ = "knowledge_documents"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "filename",
+            "content_hash",
+            name="uq_knowledge_docs_tenant_file_hash",
+        ),
+        Index("ix_knowledge_docs_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    filename: Mapped[str] = mapped_column(String(256), nullable=False)
+    service_name: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # PENDING -> INDEXING -> READY | FAILED
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING")
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )

@@ -17,6 +17,7 @@ from app.api.v2 import diagnosis_runs as v2_diagnosis_runs
 from app.api.v2 import evidence as v2_evidence
 from app.api.v2 import incidents as v2_incidents
 from app.api.v2 import integrations as v2_integrations
+from app.api.v2 import knowledge as v2_knowledge
 from app.api.v2 import service_mappings as v2_service_mappings
 from app.core.exceptions import register_exception_handlers
 from app.core.milvus_client import milvus_manager
@@ -87,6 +88,7 @@ app.include_router(v2_incidents.router, prefix="/api/v2", tags=["v2 事件管理
 app.include_router(v2_service_mappings.router, prefix="/api/v2", tags=["v2 服务目录"])
 app.include_router(v2_diagnosis_runs.router, prefix="/api/v2", tags=["v2 诊断任务"])
 app.include_router(v2_evidence.router, prefix="/api/v2", tags=["v2 证据溯源"])
+app.include_router(v2_knowledge.router, prefix="/api/v2", tags=["v2 知识库管理"])
 
 # 挂载静态文件
 static_dir = "static"

@@ -1,4 +1,4 @@
-"""知识检索工具 - 从向量数据库中检索相关信息"""
+"""知识检索工具（全异步，支持租户隔离 HybridRetriever 与相关性阈值兜底）"""
 
 from typing import List, Tuple
 
@@ -7,79 +7,55 @@ from langchain_core.tools import tool
 from loguru import logger
 
 from app.config import config
-from app.services.vector_store_manager import vector_store_manager
+from app.services.hybrid_retriever import hybrid_retriever
 
 
 @tool(response_format="content_and_artifact")
-def retrieve_knowledge(query: str) -> Tuple[str, List[Document]]:
-    """从知识库中检索相关信息来回答问题
-    
-    当用户的问题涉及专业知识、文档内容或需要参考资料时，使用此工具。
-    
+async def retrieve_knowledge(query: str, tenant_id: str = "default") -> Tuple[str, List[Document]]:
+    """从租户知识库中混合检索相关运维 SOP 与经验文档。
+
     Args:
-        query: 用户的问题或查询
-        
+        query: 查询问题或错误码/告警特征
+        tenant_id: 租户标识（生产环境由 ToolGateway 强制覆盖）
+
     Returns:
-        Tuple[str, List[Document]]: (格式化的上下文文本, 原始文档列表)
+        Tuple[str, List[Document]]: (格式化上下文文本, 命中的文档列表)
     """
     try:
-        logger.info(f"知识检索工具被调用: query='{query}'")
-        
-        # 从向量存储中检索相关文档
-        vector_store = vector_store_manager.get_vector_store()
-        retriever = vector_store.as_retriever(
-            search_kwargs={"k": config.rag_top_k}
+        logger.info(f"知识检索工具被调用(异步 Hybrid): tenant='{tenant_id}', query='{query}'")
+        chunks = await hybrid_retriever.retrieve(
+            tenant_id=tenant_id,
+            query=query,
+            top_k=config.rag_top_k,
         )
-        
-        docs = retriever.invoke(query)
-        
+        docs = [c.document for c in chunks]
         if not docs:
-            logger.warning("未检索到相关文档")
-            return "没有找到相关信息。", []
-        
-        # 格式化文档为上下文
+            logger.info("未命中达到相关性阈值的知识库文档")
+            return "没有找到相关度足够高的知识库信息。", []
+
         context = format_docs(docs)
-        
-        logger.info(f"检索到 {len(docs)} 个相关文档")
+        logger.info(f"混合检索命中 {len(docs)} 个相关文档")
         return context, docs
-        
     except Exception as e:
         logger.error(f"知识检索工具调用失败: {e}")
         return f"检索知识时发生错误: {str(e)}", []
 
 
 def format_docs(docs: List[Document]) -> str:
-    """
-    格式化文档列表为上下文文本
-    
-    Args:
-        docs: 文档列表
-        
-    Returns:
-        str: 格式化的上下文文本
-    """
+    """格式化文档列表为上下文文本"""
     formatted_parts = []
-    
+
     for i, doc in enumerate(docs, 1):
-        # 提取元数据
         metadata = doc.metadata
         source = metadata.get("_file_name", "未知来源")
-        
-        # 提取标题信息 (如果有)
-        headers = []
-        for key in ["h1", "h2", "h3"]:
-            if key in metadata and metadata[key]:
-                headers.append(metadata[key])
-        
+        headers = [metadata[key] for key in ["h1", "h2", "h3"] if metadata.get(key)]
         header_str = " > ".join(headers) if headers else ""
-        
-        # 构建格式化文本
+
         formatted = f"【参考资料 {i}】"
         if header_str:
             formatted += f"\n标题: {header_str}"
         formatted += f"\n来源: {source}"
         formatted += f"\n内容:\n{doc.page_content}\n"
-        
         formatted_parts.append(formatted)
-    
+
     return "\n".join(formatted_parts)
