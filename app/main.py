@@ -22,6 +22,7 @@ from app.api.v2 import knowledge as v2_knowledge
 from app.api.v2 import notifications as v2_notifications
 from app.api.v2 import service_mappings as v2_service_mappings
 from app.core.exceptions import register_exception_handlers
+from app.core.metrics import metrics_router
 from app.core.milvus_client import milvus_manager
 
 
@@ -82,6 +83,7 @@ register_exception_handlers(app)
 
 # 注册路由
 app.include_router(health.router, tags=["健康检查"])
+app.include_router(metrics_router, tags=["可观测指标"])
 app.include_router(chat.router, prefix="/api", tags=["对话"])
 app.include_router(file.router, prefix="/api", tags=["文件管理"])
 app.include_router(aiops.router, prefix="/api", tags=["AIOps智能运维"])

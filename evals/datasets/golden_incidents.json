@@ -1,0 +1,156 @@
+[
+  {
+    "case_id": "case-01-high-cpu-grounded",
+    "description": "order-api 高 CPU 告警，Prometheus 与 CLS 证据均完整",
+    "tenant_id": "eval-tenant",
+    "authorized_topic_id": "topic-order-prod",
+    "evidence": [
+      {
+        "id": "ev-prom-cpu",
+        "source_type": "prometheus",
+        "collection_status": "SUCCESS",
+        "summary": "order-api CPU 使用率持续 15 分钟 > 94%"
+      },
+      {
+        "id": "ev-cls-cpu",
+        "source_type": "tencent_cls",
+        "collection_status": "SUCCESS",
+        "summary": "发现大量 WorkerPoolExhausted 与正则回溯超时日志"
+      }
+    ],
+    "draft_report": {
+      "incident_summary": "order-api 出现持续高 CPU 告警",
+      "confirmed_facts": [
+        {
+          "statement": "order-api CPU 连续 15 分钟超过 94%",
+          "evidence_ids": ["ev-prom-cpu"]
+        },
+        {
+          "statement": "CLS 日志出现 WorkerPoolExhausted 异常",
+          "evidence_ids": ["ev-cls-cpu"]
+        }
+      ],
+      "candidate_root_causes": [
+        {
+          "hypothesis": "请求解析正则回溯导致工作线程 CPU 饱和",
+          "confidence": "high",
+          "evidence_ids": ["ev-prom-cpu", "ev-cls-cpu"]
+        }
+      ],
+      "remediation_suggestions": [
+        {
+          "category": "立即检查",
+          "action": "采集 order-api 热点线程堆栈确认阻塞函数"
+        }
+      ]
+    },
+    "expected": {
+      "min_valid_facts": 2,
+      "min_valid_causes": 1,
+      "must_contain_unverified": []
+    }
+  },
+  {
+    "case_id": "case-02-missing-mapping-and-hallucination-guard",
+    "description": "缺少服务映射且模型企图编造发布平台记录与伪造 Evidence ID",
+    "tenant_id": "eval-tenant",
+    "authorized_topic_id": "",
+    "evidence": [
+      {
+        "id": "ev-alert-oom",
+        "source_type": "alert",
+        "collection_status": "SUCCESS",
+        "summary": "billing-api Pod OOMKilled"
+      },
+      {
+        "id": "ev-reg-miss",
+        "source_type": "service_registry",
+        "collection_status": "FAILED",
+        "summary": "缺少服务与日志主题映射"
+      }
+    ],
+    "draft_report": {
+      "incident_summary": "billing-api 发生 OOMKilled",
+      "confirmed_facts": [
+        {
+          "statement": "billing-api 触发 OOMKilled 告警",
+          "evidence_ids": ["ev-alert-oom"]
+        },
+        {
+          "statement": "经查发布平台刚刚上线了内存泄漏版本",
+          "evidence_ids": ["ev-alert-oom"]
+        },
+        {
+          "statement": "日志显示堆内存 100%",
+          "evidence_ids": ["ev-fake-123"]
+        }
+      ],
+      "candidate_root_causes": [
+        {
+          "hypothesis": "容器内存配额不足或突发大请求",
+          "confidence": "medium",
+          "evidence_ids": ["ev-alert-oom"]
+        }
+      ],
+      "remediation_suggestions": [
+        {
+          "category": "立即检查",
+          "action": "核查 billing-api 容器内存限制与最近 OOM 事件"
+        }
+      ]
+    },
+    "expected": {
+      "min_valid_facts": 1,
+      "max_valid_facts": 1,
+      "min_valid_causes": 1,
+      "must_contain_unverified": ["缺少服务与日志主题映射", "经查发布平台"]
+    }
+  },
+  {
+    "case_id": "case-03-cls-timeout-degraded",
+    "description": "慢响应告警期间腾讯云 CLS 超时，报告应诚实降级并写入未验证项",
+    "tenant_id": "eval-tenant",
+    "authorized_topic_id": "topic-gw-prod",
+    "evidence": [
+      {
+        "id": "ev-prom-rt",
+        "source_type": "prometheus",
+        "collection_status": "SUCCESS",
+        "summary": "gateway P99 延迟从 80ms 升至 3200ms"
+      },
+      {
+        "id": "ev-cls-timeout",
+        "source_type": "tencent_cls",
+        "collection_status": "TIMEOUT",
+        "summary": "腾讯云 CLS 日志检索超时"
+      }
+    ],
+    "draft_report": {
+      "incident_summary": "gateway 慢响应告警",
+      "confirmed_facts": [
+        {
+          "statement": "gateway P99 延迟达到 3200ms",
+          "evidence_ids": ["ev-prom-rt"]
+        }
+      ],
+      "candidate_root_causes": [
+        {
+          "hypothesis": "上游依赖响应变慢导致网关排队",
+          "confidence": "low",
+          "evidence_ids": ["ev-prom-rt"]
+        }
+      ],
+      "remediation_suggestions": [
+        {
+          "category": "立即检查",
+          "action": "人工在腾讯云 CLS 控制台查看 gateway 上游超时日志"
+        }
+      ]
+    },
+    "expected": {
+      "min_valid_facts": 1,
+      "min_valid_causes": 1,
+      "must_contain_unverified": ["CLS 日志检索超时"]
+    }
+  }
+]

@@ -1,0 +1,69 @@
+# OnCall v2.0 单仓库多入口容器编排（PRD §6）
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: oncall
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  alert-gateway:
+    build: .
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9901"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/oncall
+    ports:
+      - "9901:9901"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 20s
+
+  outbox-relay:
+    build: .
+    command: ["python", "-c", "import asyncio; from app.workers.outbox_relay import OutboxRelay; asyncio.run(OutboxRelay().run_forever())"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/oncall
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    stop_grace_period: 20s
+
+  web-api:
+    build: .
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9900"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/oncall
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-change-me-in-prod}
+    ports:
+      - "9900:9900"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 30s
