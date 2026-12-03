@@ -84,6 +84,7 @@ class Settings(BaseSettings):
     # v2 统一认证配置（生产环境必须通过环境变量覆写强随机密钥）
     auth_jwt_secret: str = "dev-only-change-me-in-production"
     auth_jwt_expire_seconds: int = 3600
+    contact_encryption_key: str = ""  # Fernet 密钥，未设置时由 auth_jwt_secret 派生（生产应显式配置）
 
     @property
     def mcp_servers(self) -> Dict[str, Dict[str, Any]]:

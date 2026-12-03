@@ -4,6 +4,7 @@ from app.db.base import Base
 from app.db.models import (
     Alert,
     AuditLog,
+    ContactGroup,
     DiagnosisReport,
     DiagnosisRun,
     DiagnosisStep,
@@ -29,6 +30,7 @@ __all__ = [
     "OutboxEvent",
     "Notification",
     "AuditLog",
+    "ContactGroup",
     "ServiceMapping",
     "DiagnosisRun",
     "DiagnosisReport",

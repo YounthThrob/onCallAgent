@@ -13,11 +13,13 @@ import os
 from app.config import config
 from loguru import logger
 from app.api import chat, health, file, aiops
+from app.api.v2 import contact_groups as v2_contact_groups
 from app.api.v2 import diagnosis_runs as v2_diagnosis_runs
 from app.api.v2 import evidence as v2_evidence
 from app.api.v2 import incidents as v2_incidents
 from app.api.v2 import integrations as v2_integrations
 from app.api.v2 import knowledge as v2_knowledge
+from app.api.v2 import notifications as v2_notifications
 from app.api.v2 import service_mappings as v2_service_mappings
 from app.core.exceptions import register_exception_handlers
 from app.core.milvus_client import milvus_manager
@@ -89,6 +91,8 @@ app.include_router(v2_service_mappings.router, prefix="/api/v2", tags=["v2 服�
 app.include_router(v2_diagnosis_runs.router, prefix="/api/v2", tags=["v2 诊断任务"])
 app.include_router(v2_evidence.router, prefix="/api/v2", tags=["v2 证据溯源"])
 app.include_router(v2_knowledge.router, prefix="/api/v2", tags=["v2 知识库管理"])
+app.include_router(v2_contact_groups.router, prefix="/api/v2", tags=["v2 联系人组"])
+app.include_router(v2_notifications.router, prefix="/api/v2", tags=["v2 通知与死信重放"])
 
 # 挂载静态文件
 static_dir = "static"

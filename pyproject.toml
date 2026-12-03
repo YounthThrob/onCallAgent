@@ -35,6 +35,8 @@ dependencies = [
     "alembic>=1.13.0",
     "aio-pika>=9.4.0",
     "tencentcloud-sdk-python-cls>=3.0.1000",
+    "cryptography>=42.0.0",
+    "prometheus-client>=0.20.0",
 ]
 
 [project.optional-dependencies]
